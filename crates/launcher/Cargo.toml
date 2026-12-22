@@ -1,0 +1,31 @@
+[package]
+name = "wl-launcher"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+base64 = "0.22"
+chacha20poly1305 = "0.10"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+getrandom = "0.4"
+md-5 = "0.10"
+reqwest = { version = "0.12", default-features = false, features = ["http2", "json", "rustls-tls-webpki-roots", "stream"] }
+rustix = { version = "1", features = ["fs", "process"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha1 = "0.10"
+sha2 = "0.10"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+axum = { version = "0.8", default-features = false, features = ["form"] }
+tokio = { version = "1", features = ["signal"] }
+
+[profile.dev]
+debug = "line-tables-only"
+
+# Hashing hundreds of megabytes is too slow without this.
+[profile.dev.package."*"]
+opt-level = 2

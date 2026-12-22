@@ -1,0 +1,24 @@
+{
+  "name": "web-launcher-ui",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc && vite build",
+    "watch": "vite build --watch",
+    "mock": "node --import ./ts.mjs mock.ts",
+    "test": "node --import ./ts.mjs --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "@preact/signals": "^2.12.0",
+    "marked": "^18.4.4",
+    "preact": "^11.3.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "jsqr": "^1.4.0",
+    "lucide": "^1.95.0",
+    "preact-render-to-string": "^6.8.4",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5"
+  }
+}

@@ -1,0 +1,25 @@
+[package]
+name = "wl-auth"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "password-hash"] }
+axum = { version = "0.8", default-features = false, features = ["json"] }
+ciborium = "0.2"
+data-encoding = "2"
+ring = "0.17"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+subtle = "2"
+tokio = { version = "1", features = ["rt", "sync"] }
+
+[dev-dependencies]
+http-body-util = "0.1"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+tower = { version = "0.5", features = ["util"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+
+# Argon2 is far too slow without optimization, which would make the tests crawl.
+[profile.dev.package."*"]
+opt-level = 3

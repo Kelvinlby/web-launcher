@@ -1,0 +1,7 @@
+{
+	"required": true,
+	"package": "weblauncher.mixin",
+	"compatibilityLevel": "JAVA_25",
+	"client": ["NativeLibrariesBootstrapMixin", "PreferredGraphicsApiMixin", "MinecraftMixin", "FramerateLimitTrackerMixin", "GuiMixin", "MouseHandlerMixin", "InputConstantsMixin", "CameraMixin", "ProjectionMatrixBufferMixin"],
+	"injectors": { "defaultRequire": 1 }
+}

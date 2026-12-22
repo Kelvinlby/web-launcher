@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Playing – Web Launcher</title>
+<link rel="stylesheet" href="/play/play.css">
+<body class="waiting">
+<canvas id="screen" width="1920" height="1080"></canvas>
+<nav id="menu" aria-label="Game page">
+  <a href="/">Launcher</a>
+  <button id="fullscreen" type="button">Fullscreen</button>
+  <button id="numbers" type="button" aria-pressed="false">Numbers</button>
+</nav>
+<pre id="info" hidden></pre>
+<div id="notice" role="status"><div>
+  <h1 id="title">Connecting…</h1>
+  <p id="detail">If this stays, reload the page, or use a current Chrome or Edge.</p>
+  <button id="here" type="button" hidden>Play here</button>
+  <a id="launcher" href="/" hidden>Open the launcher</a>
+</div></div>
+<script type="module" src="/play/main.js"></script>
+</html>

@@ -1,0 +1,18 @@
+[package]
+name = "weblauncher"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "query", "tokio", "ws"] }
+futures-util = { version = "0.3", default-features = false }
+naga = { version = "30.0.2", features = ["spv-in", "wgsl-out"] }
+serde_json = "1"
+tokio = { version = "1", features = ["net", "rt-multi-thread", "signal", "sync", "time"] }
+wl-auth = { path = "../crates/auth" }
+wl-launcher = { path = "../crates/launcher" }
+zstd = { version = "0.14", default-features = false }
+
+[profile.release]
+strip = "debuginfo"
+lto = "thin"

@@ -1,0 +1,10 @@
+{
+	"schemaVersion": 1,
+	"id": "weblauncher",
+	"version": "0.0.1",
+	"name": "Web Launcher",
+	"description": "Streams Minecraft's render commands to a browser.",
+	"environment": "client",
+	"mixins": ["weblauncher.mixins.json"],
+	"depends": { "fabricloader": ">=0.20.1", "minecraft": "~26.3", "java": ">=25" }
+}

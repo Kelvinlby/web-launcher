@@ -1,0 +1,7 @@
+build/
+run/
+node_modules/
+captures/
+*.log
+target/
+dist/

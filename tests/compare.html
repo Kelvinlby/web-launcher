@@ -1,0 +1,99 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Compare two streams</title>
+<style>
+  body { margin: 8px; background: #222; color: #ddd; font: 14px system-ui, sans-serif }
+  canvas { width: 32vw; margin-right: 4px }
+</style>
+<pre id="log">Running…</pre>
+<canvas id="a" width="1920" height="1080"></canvas><canvas id="b" width="1920" height="1080"></canvas><canvas id="diff" width="1920" height="1080"></canvas>
+<script type="module">
+import { Renderer } from './renderer.js'
+
+const every = +(new URLSearchParams(location.search).get('every') ?? 10)
+
+async function* chunks(url) {
+  const reader = (await fetch(url)).body.getReader()
+  let parts = [], have = 0
+  const take = async n => {
+    while (have < n) {
+      const { done, value } = await reader.read()
+      if (done) return null
+      parts.push(value)
+      have += value.length
+    }
+    const out = new Uint8Array(n)
+    for (let at = 0; at < n;) {
+      const part = parts[0], use = Math.min(part.length, n - at)
+      out.set(part.subarray(0, use), at)
+      at += use
+      use === part.length ? parts.shift() : parts[0] = part.subarray(use)
+    }
+    have -= n
+    return out
+  }
+  for (let head; (head = await take(4));) yield await take(new DataView(head.buffer).getUint32(0, true))
+}
+
+const sides = await Promise.all(['a', 'b'].map(async name => {
+  const canvas = document.getElementById(name), side = { canvas, renderer: await Renderer.create(canvas), copy: new OffscreenCanvas(canvas.width, canvas.height).getContext('2d', { willReadFrequently: true }), chunks: chunks('/' + name), scene: 'startup' }
+  side.renderer.onMark = scene => { side.scene = scene }
+  return side
+}))
+const pixels = side => {
+  const { width, height } = side.canvas
+  if (side.copy.canvas.width !== width || side.copy.canvas.height !== height) Object.assign(side.copy.canvas, { width, height })
+  side.copy.drawImage(side.canvas, 0, 0)
+  return side.copy.getImageData(0, 0, width, height)
+}
+const log = document.getElementById('log'), scenes = {}, result = window.result = { done: false, frames: 0, compared: 0, scenes, worst: { count: -1 }, problems: null }
+/** Frame numbers whose two pictures are kept, as data URLs in result.kept. */
+const keep = new Set((new URLSearchParams(location.search).get('keep') ?? '').split(',').filter(Boolean).map(Number))
+result.kept = {}
+// A message is a fast way to yield that also works in a tab nobody is looking at.
+const channel = new MessageChannel(), pause = () => new Promise(done => { channel.port1.onmessage = done; channel.port2.postMessage(0) })
+/** Draws up to and including the next frame; false at the end. The picture has to be read at once: later the browser may have cleared the canvas. */
+async function nextFrame(side, read) {
+  for await (const chunk of { [Symbol.asyncIterator]: () => ({ next: () => side.chunks.next() }) }) if (side.renderer.execute(chunk)) return read ? pixels(side) : true
+  return false
+}
+/** The second stream may be of a page that joined after this many frames of the first. */
+const from = +(new URLSearchParams(location.search).get('from') ?? 0)
+while (result.frames < from) { await nextFrame(sides[0]); if (result.frames++ % 20 === 0) await sides[0].renderer.device.queue.onSubmittedWorkDone() }
+for (;;) {
+  const read = result.frames % every === 0 || keep.has(result.frames), shown = [await nextFrame(sides[0], read), await nextFrame(sides[1], read)]
+  if (!shown[0] !== !shown[1]) throw new Error('one stream is longer')
+  if (!shown[0]) break
+  const frame = result.frames++
+  if (frame % every && !keep.has(frame)) { if (frame % 20 === 0) await sides[0].renderer.device.queue.onSubmittedWorkDone(); continue }
+  const [a, b] = shown, scene = scenes[sides[0].scene] ??= { compared: 0, equal: 0, max: 0, over8: 0, black: 0 }
+  let max = 0, over8 = 0, lit = 0
+  for (let i = 0; i < a.data.length; i += 4) {
+    const d = Math.max(Math.abs(a.data[i] - b.data[i]), Math.abs(a.data[i + 1] - b.data[i + 1]), Math.abs(a.data[i + 2] - b.data[i + 2]))
+    if (a.data[i] | a.data[i + 1] | a.data[i + 2]) lit++
+    if (d > max) max = d
+    if (d > 8) over8++
+  }
+  result.compared++
+  scene.compared++
+  scene.equal += max === 0
+  scene.max = Math.max(scene.max, max)
+  scene.over8 = Math.max(scene.over8, over8)
+  scene.black += lit === 0
+  if (keep.has(frame)) result.kept[frame] = await Promise.all(sides.map(async s => { const blob = await s.copy.canvas.convertToBlob(); return URL.createObjectURL(blob) }))
+  if (over8 > result.worst.count) {
+    result.worst = { count: over8, frame, scene: sides[0].scene }
+    const diff = new ImageData(a.width, a.height)
+    for (let i = 0; i < a.data.length; i += 4) {
+      for (let k = 0; k < 3; k++) diff.data[i + k] = Math.min(255, Math.abs(a.data[i + k] - b.data[i + k]) * 8)
+      diff.data[i + 3] = 255
+    }
+    document.getElementById('diff').getContext('2d').putImageData(diff, 0, 0)
+  }
+  log.textContent = JSON.stringify(result, null, 1)
+  await pause()
+}
+result.problems = sides.map(s => [...s.renderer.problems])
+result.done = true
+log.textContent = JSON.stringify(result, null, 1)
+</script>
