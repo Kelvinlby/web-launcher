@@ -38,7 +38,7 @@ final class RemoteSurface implements GpuSurfaceBackend {
 		this.stream.begin(Op.PRESENT).i(this.view).end();
 	}
 
-	/** Closes the frame with what it cost the render thread: CPU time, wall time and time blocked on the relay, in microseconds. */
+	/** Closes the frame with what it cost the render thread: CPU time, wall time and time blocked on the daemon, in microseconds. */
 	@Override
 	public void present() {
 		long cpu = THREADS.getCurrentThreadCpuTime(), wall = System.nanoTime();

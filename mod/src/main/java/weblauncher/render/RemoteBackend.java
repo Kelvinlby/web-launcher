@@ -34,7 +34,7 @@ public final class RemoteBackend implements GpuBackend {
 		try {
 			return new FrontendGpuDevice(new RemoteDevice(new Stream(Path.of(socket))));
 		} catch (IOException e) {
-			throw new BackendCreationException("No relay at " + socket + ": " + e, BackendCreationException.Reason.OTHER);
+			throw new BackendCreationException("No daemon at " + socket + ": " + e, BackendCreationException.Reason.OTHER);
 		}
 	}
 }

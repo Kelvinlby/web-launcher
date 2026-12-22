@@ -12,7 +12,6 @@ browser closes, and any browser can pick it up again.
 - `crates/launcher/`: installing the game, accounts, mods, settings, starting and stopping. `crates/auth/`: the login with two factors.
 - `ui/`: the management interface. `web/`: the page that shows the game. `docs/API.md`: what they talk to.
 - `tests/`: checks on recorded sessions.
-- `relay/` and `shaders/`: the Node prototype that the daemon replaced. Kept for comparison only.
 
 ## Running
 
@@ -51,7 +50,7 @@ http://localhost:8770/play without a login; `scripts/stop.sh` ends both. `tests/
 
 ## Results (2026-12-22, Ryzen 5 9600X, 1920x1080, 12 chunks, 60 fps)
 
-The recording `final.zst`, through the old relay and the daemon:
+The recording `final.zst`, through the Node relay of the prototype (in the first commit) and the daemon:
 
 | Scene | Mbps, relay | Mbps, daemon | Codec ms p50 / p95, relay | Codec ms p50 / p95, daemon |
 |---|---|---|---|---|

@@ -12,7 +12,7 @@ import org.lwjgl.system.MemoryUtil;
 
 /**
  * Render-thread writer of the command stream. Records collect in one native chunk; a writer thread sends full chunks to
- * the relay. Two chunks may wait, after which the render thread blocks: that is the frame pacing.
+ * the daemon. Two chunks may wait, after which the render thread blocks: that is the frame pacing.
  */
 public final class Stream {
 	private static final int FLUSH_AT = 4 << 20;
@@ -45,7 +45,7 @@ public final class Stream {
 						while (chunk.hasRemaining()) this.channel.write(chunk);
 					} catch (IOException e) {
 						this.broken = true; // the game keeps running with nobody watching
-						System.err.println("[weblauncher] relay gone: " + e);
+						System.err.println("[weblauncher] daemon gone: " + e);
 					}
 				}
 				chunk.clear();
@@ -107,7 +107,7 @@ public final class Stream {
 		this.out.putInt(this.recordStart + 4, this.out.position() - this.recordStart - 8);
 	}
 
-	/** Labels the frames that follow, so the relay can report each benchmark scene on its own. */
+	/** Labels the frames that follow, so the daemon can report each benchmark scene on its own. */
 	public void mark(String label) {
 		this.begin(Op.MARK).str(label).end();
 	}

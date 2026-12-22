@@ -110,7 +110,7 @@ fn judge(evidence: &Evidence, log: &str, report: &str) -> Crash {
         };
         return Crash::new(title, advice);
     }
-    if either("No relay at ") {
+    if either("No daemon at ") {
         return Crash::new("The game could not connect to Web Launcher", "Start it again. If this goes on, restart Web Launcher.");
     }
     if either("UnsatisfiedLinkError") || either("Failed to load a library") {

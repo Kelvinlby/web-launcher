@@ -1,5 +1,5 @@
 // Draws the game's render commands with WebGPU. The game renders as OpenGL does, with row 0 at the bottom; the vertex
-// shaders flip Y (see shaders/), so textures hold the same rows here, front faces wind the other way, and only the final
+// shaders flip Y (see daemon/src/shaders/), so textures hold the same rows here, front faces wind the other way, and only the final
 // copy to the canvas turns the picture over.
 import { History, decode } from './rigid.js'
 

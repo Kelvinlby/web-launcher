@@ -27,7 +27,7 @@ public final class Input {
 	private Input() {
 	}
 
-	/** Reads {u32 type, u32 bytes, payload} messages until the relay goes away. */
+	/** Reads {u32 type, u32 bytes, payload} messages until the daemon goes away. */
 	static void listen(SocketChannel channel) {
 		ByteBuffer head = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
 		try {

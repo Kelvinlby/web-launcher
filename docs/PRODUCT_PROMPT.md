@@ -53,6 +53,8 @@ Measured on a Ryzen 5 9600X limited to one core (two threads), at 1920x1080, 12 
 
 ## How the prototype works
 
+The daemon has replaced `relay/` and `shaders/` since. They are in the first commit, 4350d01.
+
 ```
 Minecraft JVM + mod/  --Unix socket-->  relay/ (Node)  --HTTP, zstd-->  web/ (WebGPU)
                       <--------------                  <--WebSocket input--
