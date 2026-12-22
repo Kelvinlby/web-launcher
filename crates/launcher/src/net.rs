@@ -113,7 +113,10 @@ impl Net {
 
     /// Sends once. Only a successful answer counts.
     pub async fn send(&self, request: RequestBuilder) -> std::result::Result<Response, Fault> {
-        let answer = request.send().await?;
+        self.judge(request.send().await?)
+    }
+
+    fn judge(&self, answer: Response) -> std::result::Result<Response, Fault> {
         let status = answer.status();
         let host = answer.url().host_str().unwrap_or_default();
         match status {
@@ -134,6 +137,29 @@ impl Net {
                 Ok(bytes) => return Ok(bytes.into()),
                 Err(Fault::Passing(_)) if failures < TRIES => back_off(failures).await,
                 Err(fault) => return Err(fault.into()),
+            }
+        }
+        unreachable!()
+    }
+
+    /// What is at an address and the server's tag for it, or None if it still is what had the given tag.
+    pub async fn newer(&self, url: &str, tag: Option<&str>, tries: u32) -> Result<Option<(Option<String>, Vec<u8>)>> {
+        use reqwest::header::{ETAG, IF_NONE_MATCH};
+        for failures in 1.. {
+            let request = self.get(url);
+            let request = if let Some(tag) = tag { request.header(IF_NONE_MATCH, tag) } else { request };
+            let result = async {
+                let answer = request.send().await?;
+                if answer.status() == StatusCode::NOT_MODIFIED && tag.is_some() {
+                    return Ok(None);
+                }
+                let answer = self.judge(answer)?;
+                let tag = answer.headers().get(ETAG).and_then(|t| t.to_str().ok()).map(str::to_owned);
+                Ok::<_, Fault>(Some((tag, answer.bytes().await?.into())))
+            };
+            match result.await {
+                Err(Fault::Passing(_)) if failures < tries => back_off(failures).await,
+                other => return Ok(other?),
             }
         }
         unreachable!()

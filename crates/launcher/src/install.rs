@@ -32,11 +32,25 @@ pub struct Installed {
     pub asset_index: String,
     /// Every file and its size.
     files: Vec<(String, u64)>,
+    /// The hashes of Mojang's lists that all this comes from: other ones mean an update.
+    #[serde(default)]
+    version_sha1: String,
+    #[serde(default)]
+    java_sha1: String,
 }
 
 impl Installed {
     pub fn load(root: &Path) -> Option<Self> {
         serde_json::from_slice(&fs::read(root.join(RECORD)).ok()?).ok()
+    }
+
+    /// The name of its Java among Mojang's.
+    pub fn component(&self) -> &str {
+        self.java.split('/').nth(1).unwrap_or_default()
+    }
+
+    pub fn is_of(&self, version_sha1: &str, java_sha1: &str) -> bool {
+        self.version_sha1 == version_sha1 && self.java_sha1 == java_sha1
     }
 
     /// A quick look that everything is there, by size only.
@@ -51,16 +65,16 @@ struct Versions {
 }
 
 #[derive(Deserialize)]
-struct Listed {
+pub struct Listed {
     id: String,
     url: String,
-    sha1: String,
+    pub sha1: String,
 }
 
 #[derive(Deserialize)]
-struct Remote {
+pub struct Remote {
     url: String,
-    sha1: String,
+    pub sha1: String,
     size: u64,
 }
 
@@ -257,6 +271,8 @@ struct Plan {
     links: Vec<(PathBuf, String)>,
     game: Vec<Item>,
     assets: Vec<Item>,
+    /// Lists the game itself reads, by path.
+    lists: Vec<(String, Vec<u8>)>,
 }
 
 impl Plan {
@@ -269,7 +285,20 @@ impl Plan {
     }
 }
 
-/// Fetches a list whose hash is known and keeps it where the game or a later look expects it.
+/// Our version in Mojang's list of versions.
+pub fn version_in(list: &[u8]) -> Result<Listed> {
+    let versions: Versions = parse(list)?;
+    versions.versions.into_iter().find(|v| v.id == VERSION).ok_or_else(|| Problem::upstream(format!("Mojang does not offer Minecraft {VERSION} any more.")))
+}
+
+/// One Java component in Mojang's list of runtimes.
+pub fn java_in(list: &[u8], component: &str) -> Result<Remote> {
+    let mut runtimes: HashMap<String, HashMap<String, Vec<Runtime>>> = parse(list)?;
+    let runtime = runtimes.remove("linux").and_then(|mut l| l.remove(component)).and_then(|l| l.into_iter().next());
+    Ok(runtime.ok_or_else(|| Problem::upstream(format!("Mojang does not offer {component} for Linux.")))?.manifest)
+}
+
+/// Fetches a list whose hash is known.
 async fn listed(net: &Net, url: &str, sha1: &str) -> Result<Vec<u8>> {
     let bytes = net.bytes(net.get(url)).await?;
     let mut hasher = Hasher::Sha1(Sha1::new());
@@ -277,15 +306,13 @@ async fn listed(net: &Net, url: &str, sha1: &str) -> Result<Vec<u8>> {
     if Hash::Sha1(sha1.to_owned()).fits(hasher) { Ok(bytes) } else { Err(Problem::upstream("A download list arrived damaged. Try again.")) }
 }
 
-async fn plan(net: &Net, root: &Path) -> Result<(Plan, Installed)> {
-    let mut plan = Plan { root: root.to_owned(), java: vec![], links: vec![], game: vec![], assets: vec![] };
-    let mut lists = Vec::new();
-
-    let versions: Versions = net.json(net.get(&net.at.versions)).await?;
-    let entry = versions.versions.into_iter().find(|v| v.id == VERSION).ok_or_else(|| Problem::upstream(format!("Mojang does not offer Minecraft {VERSION} any more.")))?;
+/// Works out everything that belongs to the installation. `keep` is the loader to stay with, if Fabric still has it.
+async fn plan(net: &Net, root: &Path, keep: Option<&str>) -> Result<(Plan, Installed)> {
+    let mut plan = Plan { root: root.to_owned(), java: vec![], links: vec![], game: vec![], assets: vec![], lists: vec![] };
+    let entry = version_in(&net.bytes(net.get(&net.at.versions)).await?)?;
     let bytes = listed(net, &entry.url, &entry.sha1).await?;
     let version: Version = parse(&bytes)?;
-    lists.push((format!("versions/{VERSION}/{VERSION}.json"), bytes));
+    plan.lists.push((format!("versions/{VERSION}/{VERSION}.json"), bytes));
 
     // The loader's libraries win over the game's, as other versions of the same one.
     let mut libraries: Vec<(String, String, Item)> = Vec::new();
@@ -305,7 +332,9 @@ async fn plan(net: &Net, root: &Path) -> Result<(Plan, Installed)> {
     }
 
     let loaders: Vec<Loader> = net.json(net.get(&format!("{}/v2/versions/loader/{VERSION}", net.at.fabric))).await?;
-    let loader = loaders.into_iter().map(|l| l.loader).find(|l| l.stable).ok_or_else(|| Problem::upstream(format!("Fabric has no stable loader for Minecraft {VERSION}.")))?.version;
+    let kept = loaders.iter().position(|l| keep == Some(&*l.loader.version));
+    let pick = kept.or_else(|| loaders.iter().position(|l| l.loader.stable));
+    let loader = pick.and_then(|at| loaders.into_iter().nth(at)).ok_or_else(|| Problem::upstream(format!("Fabric has no stable loader for Minecraft {VERSION}.")))?.loader.version;
     let profile: Profile = net.json(net.get(&format!("{}/v2/versions/loader/{VERSION}/{loader}/profile/json", net.at.fabric))).await?;
     for library in profile.libraries {
         let maven = maven_path(&library.name).ok_or_else(|| Problem::upstream(format!("Fabric names a library in an unknown way: {}.", library.name)))?;
@@ -343,9 +372,7 @@ async fn plan(net: &Net, root: &Path) -> Result<(Plan, Installed)> {
     }
 
     let component = inside(&version.java_version.component)?.to_owned();
-    let mut runtimes: HashMap<String, HashMap<String, Vec<Runtime>>> = net.json(net.get(&net.at.java)).await?;
-    let runtime = runtimes.remove("linux").and_then(|mut l| l.remove(&component)).and_then(|l| l.into_iter().next());
-    let manifest = runtime.ok_or_else(|| Problem::upstream(format!("Mojang does not offer {component} for Linux.")))?.manifest;
+    let manifest = java_in(&net.bytes(net.get(&net.at.java)).await?, &component)?;
     let files: RuntimeFiles = parse(&listed(net, &manifest.url, &manifest.sha1).await?)?;
     for (path, file) in files.files {
         let full = format!("java/{component}/{}", inside(&path)?);
@@ -360,7 +387,7 @@ async fn plan(net: &Net, root: &Path) -> Result<(Plan, Installed)> {
     let index = version.asset_index;
     let bytes = listed(net, &index.file.url, &index.file.sha1).await?;
     let assets: Assets = parse(&bytes)?;
-    lists.push((format!("assets/indexes/{}.json", inside(&index.id)?), bytes));
+    plan.lists.push((format!("assets/indexes/{}.json", inside(&index.id)?), bytes));
     let mut seen = HashSet::new();
     for asset in assets.objects.into_values() {
         if asset.hash.len() != 40 || !asset.hash.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -375,12 +402,7 @@ async fn plan(net: &Net, root: &Path) -> Result<(Plan, Installed)> {
 
     let relative = |item: &Item| (item.path.strip_prefix(root).unwrap_or(&item.path).to_string_lossy().into_owned(), item.size);
     let mut files: Vec<_> = plan.all().map(relative).collect();
-    for (path, bytes) in lists {
-        let at = root.join(&path);
-        fs::create_dir_all(at.parent().unwrap_or(root))?;
-        store::write_bytes(&at, &bytes)?;
-        files.push((path, bytes.len() as u64));
-    }
+    files.extend(plan.lists.iter().map(|(path, bytes)| (path.clone(), bytes.len() as u64)));
     // Rules in here only pick other systems, whose arguments are not for us.
     let game_args = version.arguments.jvm.into_iter().filter_map(|a| a.as_str().map(str::to_owned)).filter(|a| a != "-cp" && a != "${classpath}");
     let installed = Installed {
@@ -392,6 +414,8 @@ async fn plan(net: &Net, root: &Path) -> Result<(Plan, Installed)> {
         jvm_args: game_args.chain(profile.arguments.jvm).collect(),
         asset_index: index.id,
         files,
+        version_sha1: entry.sha1,
+        java_sha1: manifest.sha1,
     };
     Ok((plan, installed))
 }
@@ -473,19 +497,25 @@ impl Drop for CancelOnDrop {
 }
 
 /// Installs, or repairs what is there. Dropping it cancels; what was fetched stays for the next time.
-pub async fn install(net: &Net, root: &Path, progress: &Arc<Progress>, report: impl Fn(&'static str)) -> Result<Installed> {
+/// With `keep` it only follows what Mojang changed, and stays with that loader.
+pub async fn install(net: &Net, root: &Path, keep: Option<&str>, progress: &Arc<Progress>, report: impl Fn(&'static str)) -> Result<Installed> {
     report("Asking Mojang and Fabric what is needed");
     fs::create_dir_all(root)?;
-    let (mut plan, installed) = plan(net, root).await?;
+    let (mut plan, installed) = plan(net, root, keep).await?;
     progress.total.store(plan.all().map(|i| i.size).sum(), Relaxed);
 
     report("Checking files");
-    let keep: HashSet<_> = plan.all().map(|i| i.path.clone()).chain(plan.links.iter().map(|(path, _)| path.clone())).collect();
+    let wanted: HashSet<_> = plan.all().map(|i| i.path.clone()).chain(plan.links.iter().map(|(path, _)| path.clone())).collect();
     let cancel = CancelOnDrop(Arc::default());
     let mut phases = Vec::new();
     for (step, items) in [("Downloading Java", &mut plan.java), ("Downloading Minecraft", &mut plan.game), ("Downloading assets", &mut plan.assets)] {
         let (items, progress, cancelled) = (std::mem::take(items), progress.clone(), cancel.0.clone());
         phases.push((step, blocking(move || check(items, &progress, &cancelled)).await));
+    }
+    if keep.is_some() {
+        // Nearly everything is there already, so progress is about the rest.
+        progress.total.store(phases.iter().flat_map(|(_, items)| items).map(|i| i.size).sum(), Relaxed);
+        progress.done.store(0, Relaxed);
     }
     check_space(root, &phases.iter().map(|(_, items)| items.as_slice()).collect::<Vec<_>>())?;
     for (step, items) in phases {
@@ -496,13 +526,19 @@ pub async fn install(net: &Net, root: &Path, progress: &Arc<Progress>, report: i
     }
 
     report("Finishing");
-    let (root, links) = (root.to_owned(), plan.links);
+    let (root, links, lists) = (root.to_owned(), plan.links, plan.lists);
     blocking(move || {
         for (path, target) in &links {
             link(path, target)?;
         }
-        tidy(&root.join("java"), &keep)?;
-        tidy(&root.join("libraries"), &keep)?;
+        // Last, like the record: until here the old installation is whole.
+        for (path, bytes) in &lists {
+            let at = root.join(path);
+            fs::create_dir_all(at.parent().unwrap_or(&root))?;
+            store::write_bytes(&at, bytes)?;
+        }
+        tidy(&root.join("java"), &wanted)?;
+        tidy(&root.join("libraries"), &wanted)?;
         store::write(&root.join(RECORD), &installed)?;
         Ok(installed)
     })

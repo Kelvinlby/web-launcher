@@ -294,14 +294,16 @@ impl Launcher {
         let (own, minecraft) = (self.clone(), self.minecraft.clone());
         let installed = blocking(move || Installed::load(&minecraft).map(|i| (i.is_whole(&minecraft), i))).await;
         let installed = match installed {
-            Some((true, installed)) => installed,
+            Some((true, installed)) => {
+                self.log.lock().unwrap().restart();
+                self.update_first(installed).await
+            }
             Some((false, _)) => {
                 self.change(|state| state.install.fail("Some of the game's files are missing or damaged. Repair the installation."));
                 return Err(Problem::conflict("Some of the game's files are missing or damaged. Repair the installation first."));
             }
             None => return Err(Problem::conflict("Install the game first.")),
         };
-        self.log.lock().unwrap().restart();
         let client_id = self.settings.lock().unwrap().values().microsoft_client_id;
         let login = self.accounts.login(&self.net, &client_id, |note| self.say(Level::Warn, note)).await?;
         let secret = login.tokens.as_ref().map(|t| t.access.clone());

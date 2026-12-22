@@ -22,6 +22,8 @@ export type Status = {
   loader: string | null;
   install: {
     state: "missing" | "running" | "ready" | "failed";
+    /** It takes over what Mojang changed in this version, not a first installation. */
+    updating: boolean;
     step: string | null;
     doneBytes: number;
     totalBytes: number;
@@ -34,6 +36,8 @@ export type Status = {
     watched: boolean;
     crash: Crash | null;
   };
+  /** Mojang's changes to this version. `waiting`: they come with the next start. */
+  update: { waiting: boolean; checked: number | null; error: string | null };
   account: Account | null;
   restartNeeded: boolean;
   machine: { cpu: string; cores: number; memoryBytes: number };

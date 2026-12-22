@@ -27,7 +27,7 @@ export function Home() {
     <div class="page home">
       <Hero s={s} at={at} />
       {s.game.state === "crashed" && s.game.crash && <CrashCard crash={s.game.crash} />}
-      {(at === "install" || at === "installing" || at === "installFailed" || at === "account") && <Steps at={at} hasAccount={!!s.account} />}
+      {(at === "install" || (at === "installing" && !s.install.updating) || at === "installFailed" || at === "account") && <Steps at={at} hasAccount={!!s.account} />}
       <Facts s={s} />
     </div>
   );
@@ -99,7 +99,9 @@ function Hero({ s, at }: { s: Status; at: Stage }) {
       buttons = <>{play("Play again")}{!game.crash && <Link class="btn big" href="/log">Open the log</Link>}</>;
       break;
     case "starting":
-      text = <><Spinner /> {duration(now - game.since)} so far. You can open it now and watch it load.</>;
+      text = s.install.state === "running"
+        ? <><Spinner /> Mojang has changed Minecraft {s.version}. Updating it first, which takes a moment.</>
+        : <><Spinner /> {duration(now - game.since)} so far. You can open it now and watch it load.</>;
       buttons = <>{open}<Button class="big" icon="stop" pending={stop.pending} onClick={() => void stop.run()}>Stop</Button></>;
       break;
     case "running":
@@ -119,10 +121,11 @@ function Hero({ s, at }: { s: Status; at: Stage }) {
       <Scene state={at === "running" || at === "starting" ? at : "stopped"} />
       <div class="hero-text">
         <p class="kicker">Minecraft {s.version} <span>Fabric {s.loader ?? ""}</span></p>
-        <h1 tabIndex={-1}>{titles[at]}</h1>
+        <h1 tabIndex={-1}>{at === "installing" && s.install.updating ? "Updating Minecraft" : titles[at]}</h1>
         <div class="hero-body">{text}</div>
         <ErrorText>{error}</ErrorText>
         <div class="actions">{buttons}</div>
+        {at === "running" && s.update.waiting && <p class="hero-note">Mojang has changed Minecraft {s.version}. The update is installed the next time the game starts.</p>}
         {at === "ready" && unsaved.value > 0 && <p class="hero-note">You have <Link href="/settings">settings that are not saved</Link>. The game starts without them.</p>}
       </div>
       {killing && (

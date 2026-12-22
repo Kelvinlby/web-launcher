@@ -1,7 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useId, useState } from "preact/hooks";
 import { post, put } from "../api.ts";
-import { megabytes } from "../format.ts";
+import { ago, megabytes } from "../format.ts";
 import { Alert, Button, Confirm, ErrorText, Field, Loading, Page, Section } from "../parts.tsx";
 import { Select } from "../select.tsx";
 import { changed, invalid, limitOf, names } from "../settings.ts";
@@ -163,6 +163,7 @@ function PictureSize({ data, values, errors }: { data: Data; values: Values; err
 }
 
 function Repair() {
+  const update = status.value?.update;
   const [asking, setAsking] = useState(false);
   const at = stage.value;
   const alive = at === "running" || at === "starting" || at === "stopping";
@@ -170,7 +171,10 @@ function Repair() {
     <div class="setting">
       <div class="setting-text">
         <strong>Repair the installation</strong>
-        <p class="hint">Checks every file of the game and downloads what is missing or damaged. Worlds, mods and settings stay.</p>
+        <p class="hint">Checks every file of the game and downloads what is missing or damaged. Worlds, mods and settings stay. You do not need this for updates: when Mojang changes files of this version, only those are downloaded, by themselves.</p>
+        {update && <p class="hint">{update.waiting ? "An update is installed the next time the game starts."
+          : update.error ? `The last look for updates did not work: ${update.error}`
+          : update.checked ? `Up to date. Last checked ${ago(update.checked)}.` : "Not checked for updates yet."}</p>}
       </div>
       <div class="setting-control">
         <div><Button icon="repair" disabled={alive || at === "installing" || at === null} onClick={() => setAsking(true)}>Repair</Button></div>

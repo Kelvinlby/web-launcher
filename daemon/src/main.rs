@@ -114,6 +114,7 @@ fn serve(mut arguments: Arguments) -> Result<()> {
         let auth = Auth::open(&data.join("config"))?;
         let launcher = Launcher::open(wl_launcher::Config { data, socket, mod_jar: include_bytes!("../../mod/build/weblauncher.jar"), test_account, microsoft_client_id })?;
         println!("http://localhost:{port}");
+        tokio::spawn(launcher.clone().keep_updated());
         let app = server::app(session.clone(), &auth, launcher.router());
         let (told, login) = (launcher.clone(), auth.clone());
         tokio::spawn(async move {

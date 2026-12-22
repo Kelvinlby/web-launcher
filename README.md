@@ -21,6 +21,8 @@ Building needs Node 24, JDK 25, Rust, and for now an installed 26.3 in Prism Lau
     daemon/target/release/weblauncher serve      # prints the address, and at first the link for setting up the login
 
 The launcher downloads Minecraft itself, from Mojang and Fabric, into `~/.local/share/web-launcher` (`--data` for another folder).
+When Mojang changes files of 26.3 to fix something, it fetches just those by itself; while nothing changes, starting the game downloads nothing.
+
 Playing needs a Microsoft account that owns the game. Signing in needs a client ID that Mojang has approved. None is built in:
 enter yours under Accounts, or preset it for everyone with `--microsoft-client-id ID` or `WEB_LAUNCHER_MICROSOFT_CLIENT_ID`.
 For development without one, `--test-account` adds an account for singleplayer.

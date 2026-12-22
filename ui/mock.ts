@@ -108,13 +108,14 @@ function fresh(scenario: Scenario) {
   const hasAccount = installed && scenario !== "noclientid";
   const status: Omit<Status, "account"> = {
     version: "26.3", loader: "0.20.1",
-    install: { state: installed ? "ready" : "missing", step: null, doneBytes: 0, totalBytes: 0, error: null },
+    install: { state: installed ? "ready" : "missing", updating: false, step: null, doneBytes: 0, totalBytes: 0, error: null },
+    update: { waiting: scenario === "running", checked: installed ? Date.now() - 12 * 60_000 : null, error: null },
     game: { state: alive ? "running" : scenario === "crashed" ? "crashed" : "stopped", since: now() - 134 * minute, memoryBytes: alive ? 1.62 * GB : 0, watched: false, crash: scenario === "crashed" ? crash : null },
     restartNeeded: scenario === "restart",
     machine: { cpu: "Intel Xeon E5-2680 v4", cores: 4, memoryBytes: 7.8 * GB },
   };
-  if (scenario === "installing") status.install = { state: "running", step: "Downloading assets", doneBytes: 402 * MB, totalBytes: 871 * MB, error: null };
-  if (scenario === "installfailed") status.install = { state: "failed", step: null, doneBytes: 402 * MB, totalBytes: 871 * MB, error: "The connection to resources.download.minecraft.net was lost. Check the server's network, then continue." };
+  if (scenario === "installing") status.install = { state: "running", updating: false, step: "Downloading assets", doneBytes: 402 * MB, totalBytes: 871 * MB, error: null };
+  if (scenario === "installfailed") status.install = { state: "failed", updating: false, step: null, doneBytes: 402 * MB, totalBytes: 871 * MB, error: "The connection to resources.download.minecraft.net was lost. Check the server's network, then continue." };
   const auth: AuthState = { setup: scenario === "fresh", step: scenario === "fresh" ? "setup" : scenario === "login" ? "password" : "done", methods: ["totp"] };
   const security: Security = {
     passkeys: [{ id: "k1", name: "Laptop fingerprint", created: now() - 40 * day, lastUsed: now() - 3 * 60 * minute }],
@@ -182,7 +183,7 @@ setInterval(() => {
     install.totalBytes ||= 871 * MB;
     install.doneBytes = Math.min(install.totalBytes, install.doneBytes + (9 + Math.random() * 7) * MB);
     install.step = steps.findLast(([from]) => install.doneBytes / install.totalBytes >= from)![1];
-    if (install.doneBytes >= install.totalBytes) world.status.install = { state: "ready", step: null, doneBytes: 0, totalBytes: 0, error: null };
+    if (install.doneBytes >= install.totalBytes) world.status.install = { state: "ready", updating: false, step: null, doneBytes: 0, totalBytes: 0, error: null };
     changed();
   }
   if (game.state === "running") {

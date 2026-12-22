@@ -18,6 +18,7 @@ mod settings;
 mod store;
 #[cfg(test)]
 mod testing;
+mod update;
 mod version;
 
 use accounts::{Account, Accounts};
@@ -32,6 +33,7 @@ use problem::{Problem, Result, blocking};
 use serde::Serialize;
 use serde_json::{Value, json};
 use settings::Settings;
+use update::Update;
 use std::fs::{self, File, Permissions};
 use std::io;
 use std::os::unix::fs::PermissionsExt;
@@ -41,6 +43,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
+
+/// How often to ask Mojang whether it has changed anything.
+const LOOK_EVERY: Duration = Duration::from_secs(60 * 60);
+/// How long a start waits for the answer.
+const ASK_FOR: Duration = Duration::from_secs(5);
 
 pub struct Config {
     /// Where everything lives.
@@ -69,6 +76,8 @@ struct Install {
     step: &'static str,
     progress: Arc<Progress>,
     error: Option<String>,
+    /// It only follows a change of Mojang's.
+    updating: bool,
     /// The installed loader's version and Java's.
     loader: Option<(String, u32)>,
 }
@@ -79,10 +88,12 @@ impl Install {
     }
 
     fn fail(&mut self, error: &str) {
+        self.updating = false;
         (self.state, self.step, self.error) = (InstallState::Failed, "", Some(error.to_owned()));
     }
 
     fn found(&mut self, installed: Option<Installed>) {
+        self.updating = false;
         (self.state, self.step) = (if installed.is_some() { InstallState::Ready } else { InstallState::Missing }, "");
         self.loader = installed.map(|i| (i.loader, i.java_major));
     }
@@ -90,6 +101,7 @@ impl Install {
 
 struct State {
     install: Install,
+    update: Update,
     game: Game,
     /// The game's process, while there is one.
     run: Option<Run>,
@@ -101,6 +113,7 @@ struct State {
 #[serde(rename_all = "camelCase")]
 struct InstallView {
     state: InstallState,
+    updating: bool,
     step: &'static str,
     done_bytes: u64,
     total_bytes: u64,
@@ -113,6 +126,7 @@ struct Status {
     version: &'static str,
     loader: Option<String>,
     install: InstallView,
+    update: Update,
     game: Game,
     account: Option<Account>,
     restart_needed: bool,
@@ -163,7 +177,7 @@ impl Launcher {
             store::private_dir(folder)?;
         }
         let machine = Machine::look();
-        let mut install = Install { state: InstallState::Missing, step: "", progress: Arc::default(), error: None, loader: None };
+        let mut install = Install { state: InstallState::Missing, step: "", progress: Arc::default(), error: None, updating: false, loader: None };
         install.found(Installed::load(&minecraft).filter(|i| i.is_whole(&minecraft)));
         Ok(Arc::new(Self {
             net: Net::new(endpoints),
@@ -171,7 +185,7 @@ impl Launcher {
             accounts: Accounts::open(&own, config.test_account)?,
             mods: Arc::new(Mods::open(&data, &own, &game)?),
             log: Mutex::new(Log::new()),
-            state: Mutex::new(State { install, game: Game::new(), run: None, restart_needed: false, closing: false }),
+            state: Mutex::new(State { install, update: Update::default(), game: Game::new(), run: None, restart_needed: false, closing: false }),
             changed: watch::channel(()).0,
             sign_in: Mutex::default(),
             installing: tokio::sync::Mutex::default(),
@@ -237,11 +251,13 @@ impl Launcher {
             loader: install.loader.as_ref().map(|(loader, _)| loader.clone()),
             install: InstallView {
                 state: install.state,
+                updating: install.updating,
                 step: install.step,
                 done_bytes: install.progress.done.load(Relaxed),
                 total_bytes: install.progress.total.load(Relaxed),
                 error: install.error.clone(),
             },
+            update: state.update.clone(),
             game: state.game.clone(),
             account,
             restart_needed: state.restart_needed,
@@ -249,7 +265,110 @@ impl Launcher {
         }
     }
 
+    /// Watches for changes of Mojang's to the installed version, for as long as the launcher runs, and puts them in place
+    /// while no game runs. A game that runs gets them at its next start.
+    pub async fn keep_updated(self: Arc<Self>) {
+        while !self.is_closing() {
+            if self.state.lock().unwrap().install.state == InstallState::Ready {
+                self.look_for_update().await;
+            }
+            tokio::time::sleep(LOOK_EVERY).await;
+        }
+    }
+
+    async fn look_for_update(self: &Arc<Self>) {
+        let Some(installed) = self.installed().await else { return };
+        match update::is_there(&self.net, &self.minecraft, &installed, net::TRIES).await {
+            Err(problem) => self.change(|state| state.update.error = Some(problem.text)),
+            Ok(there) => {
+                let playing = self.change(|state| {
+                    state.update.asked(there && state.game.is_active());
+                    state.game.is_active()
+                });
+                // If something else began meanwhile, the next look or start sees to it.
+                if there && !playing {
+                    let _ = self.begin(Some(installed.loader)).await;
+                }
+            }
+        }
+    }
+
+    /// The installation, if nothing is missing from it.
+    async fn installed(&self) -> Option<Installed> {
+        let minecraft = self.minecraft.clone();
+        blocking(move || Installed::load(&minecraft).filter(|i| i.is_whole(&minecraft))).await
+    }
+
+    /// Before a start: takes over what Mojang has changed. The game must not depend on that, so any failure only gets logged.
+    async fn update_first(self: &Arc<Self>, installed: Installed) -> Installed {
+        match tokio::time::timeout(ASK_FOR, update::is_there(&self.net, &self.minecraft, &installed, 1)).await {
+            Ok(Ok(false)) => {
+                self.change(|state| state.update.asked(false));
+                return installed;
+            }
+            Ok(Ok(true)) => {}
+            Ok(Err(problem)) => {
+                self.say(Level::Warn, &format!("Could not ask Mojang for updates: {}", problem.text));
+                return installed;
+            }
+            Err(_) => {
+                self.say(Level::Warn, "Mojang did not answer in time whether there are updates. Starting without.");
+                return installed;
+            }
+        }
+        let progress = Arc::new(Progress::default());
+        self.change(|state| {
+            (state.install.state, state.install.step, state.install.error, state.install.updating) = (InstallState::Running, "", None, true);
+            state.install.progress = progress.clone();
+        });
+        let result = self.run_install(progress, Some(installed.loader.clone())).await;
+        // Changed files take the old ones' place only when complete, so the old installation is nearly always still whole.
+        match (result, self.installed().await) {
+            (Ok(new), _) => new,
+            (Err(problem), Some(old)) => {
+                self.say(Level::Warn, &format!("The update did not work: {} Starting without it.", problem.text));
+                old
+            }
+            (Err(_), None) => installed,
+        }
+    }
+
+    /// Installs and notes the outcome. With `keep`, an update that stays with that loader.
+    async fn run_install(self: &Arc<Self>, progress: Arc<Progress>, keep: Option<String>) -> Result<Installed> {
+        let ticker = async {
+            let mut tick = tokio::time::interval(Duration::from_millis(250));
+            loop {
+                tick.tick().await;
+                self.changed();
+            }
+        };
+        let result = tokio::select! {
+            result = install::install(&self.net, &self.minecraft, keep.as_deref(), &progress, |step| self.change(|state| state.install.step = step)) => result,
+            () = ticker => unreachable!(),
+        };
+        let old = if result.is_err() && keep.is_some() { self.installed().await } else { None };
+        if result.is_ok() && keep.is_some() {
+            self.say(Level::Info, &update::describe(progress.total.load(Relaxed)));
+        }
+        self.change(|state| match &result {
+            Ok(installed) => {
+                state.update.asked(false);
+                state.install.found(Some(installed.clone()));
+            }
+            Err(problem) if old.is_some() => {
+                state.update.error = Some(problem.text.clone());
+                state.install.found(old);
+            }
+            Err(problem) => state.install.fail(&problem.text),
+        });
+        result
+    }
+
     async fn begin_install(self: &Arc<Self>) -> Result<()> {
+        self.begin(None).await
+    }
+
+    async fn begin(self: &Arc<Self>, keep: Option<String>) -> Result<()> {
         let mut installing = self.installing.lock().await;
         let progress = Arc::new(Progress::default());
         self.change(|state| {
@@ -259,28 +378,12 @@ impl Launcher {
             if state.game.is_active() {
                 return Err(Problem::conflict("Stop the game before repairing it."));
             }
-            (state.install.state, state.install.step, state.install.error) = (InstallState::Running, "", None);
+            (state.install.state, state.install.step, state.install.error, state.install.updating) = (InstallState::Running, "", None, keep.is_some());
             state.install.progress = progress.clone();
             Ok(())
         })?;
         let own = self.clone();
-        *installing = Some(tokio::spawn(async move {
-            let ticker = async {
-                let mut tick = tokio::time::interval(Duration::from_millis(250));
-                loop {
-                    tick.tick().await;
-                    own.changed();
-                }
-            };
-            let result = tokio::select! {
-                result = install::install(&own.net, &own.minecraft, &progress, |step| own.change(|state| state.install.step = step)) => result,
-                () = ticker => unreachable!(),
-            };
-            own.change(|state| match result {
-                Ok(installed) => state.install.found(Some(installed)),
-                Err(problem) => state.install.fail(&problem.text),
-            });
-        }));
+        *installing = Some(tokio::spawn(async move { drop(own.run_install(progress, keep).await) }));
         Ok(())
     }
 

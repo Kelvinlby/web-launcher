@@ -43,14 +43,19 @@ finish. Attempts are rate-limited at both steps, per process, with a growing del
 
     {
       "version": "26.3", "loader": "0.20.1",
-      "install": {"state": "missing"|"running"|"ready"|"failed", "step": "Downloading assets", "doneBytes": 0, "totalBytes": 0, "error": null},
+      "install": {"state": "missing"|"running"|"ready"|"failed", "updating": bool, "step": "Downloading assets", "doneBytes": 0, "totalBytes": 0, "error": null},
       "game": {"state": "stopped"|"starting"|"running"|"stopping"|"crashed", "since": ms, "memoryBytes": 0, "watched": bool,
                "crash": null | {"title": "…", "advice": "…", "mod": null|"id", "report": "text of the crash report or the last log lines"}},
+      "update": {"waiting": bool, "checked": ms|null, "error": null|"…"},
       "account": null | Account,          // the selected one
       "restartNeeded": bool,              // mods or settings changed since the running game started
       "machine": {"cpu": "…", "cores": n, "memoryBytes": n}
     }
 
+- **Updates:** Mojang sometimes changes the files of a version without a new version number, to fix them. The daemon asks when it starts, every hour, and before
+  each start of the game, with `If-None-Match`, so that "unchanged" costs no download. If something changed, only the files that differ are fetched
+  (`install.updating`), at once when no game runs, or at the next start (`update.waiting`). The game starts without the update if Mojang cannot be reached or
+  the download fails. The loader stays the same; only a repair takes a newer one. A new Minecraft version is never installed by itself.
 - `POST /api/install` starts installing or repairing; progress comes through the status. `POST /api/install/cancel`. Interrupted downloads resume.
 - `POST /api/game/start` (409 with a reason if not installed, no account, or already running), `POST /api/game/stop` (asks the game to save and close; kills after 30 s), `POST /api/game/kill`.
 - `GET /api/log?before=N&limit=500` -> `{"lines": [{"n": 1, "time": ms, "level": "info"|"warn"|"error", "text": "…"}]}`, newest run only. Never contains tokens.
