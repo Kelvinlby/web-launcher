@@ -21,6 +21,7 @@ pub struct Tokens {
     pub xuid: String,
 }
 
+#[derive(Clone)]
 pub struct Player {
     pub name: String,
     pub uuid: String,

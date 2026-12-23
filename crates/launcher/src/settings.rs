@@ -42,6 +42,7 @@ pub struct Settings {
     chosen: Chosen,
     pub defaults: Values,
     most_heap: u32,
+    offline_only: bool,
 }
 
 /// For a game that nobody sits in front of, and that starts for the first time.
@@ -115,8 +116,11 @@ fn is_client_id(id: &str) -> bool {
 }
 
 impl Settings {
-    pub fn open(config: &Path, game: &Path, machine: &Machine, client_id: Option<&str>) -> io::Result<Self> {
+    pub fn open(config: &Path, game: &Path, machine: &Machine, client_id: Option<&str>, offline_only: bool) -> io::Result<Self> {
         let client_id = client_id.map(str::trim).filter(|id| !id.is_empty());
+        if offline_only && client_id.is_some() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "offline-only mode cannot be used together with a Microsoft client ID"));
+        }
         if client_id.is_some_and(|id| !is_client_id(id)) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "the Microsoft client ID must look like 00000000-0000-0000-0000-000000000000"));
         }
@@ -131,7 +135,7 @@ impl Settings {
             java_args: String::new(),
             microsoft_client_id: client_id.unwrap_or_default().to_owned(),
         };
-        Ok(Self { chosen: store::read(&file)?, file, options: game.join("options.txt"), defaults, most_heap: machine.most_heap_mb() })
+        Ok(Self { chosen: store::read(&file)?, file, options: game.join("options.txt"), defaults, most_heap: machine.most_heap_mb(), offline_only })
     }
 
     fn options(&self) -> String {
@@ -148,7 +152,13 @@ impl Settings {
             width: chosen.width.unwrap_or(defaults.width),
             height: chosen.height.unwrap_or(defaults.height),
             java_args: chosen.java_args.clone(),
-            microsoft_client_id: if chosen.microsoft_client_id.is_empty() { &defaults.microsoft_client_id } else { &chosen.microsoft_client_id }.clone(),
+            microsoft_client_id: if self.offline_only {
+                String::new()
+            } else if chosen.microsoft_client_id.is_empty() {
+                defaults.microsoft_client_id.clone()
+            } else {
+                chosen.microsoft_client_id.clone()
+            },
         }
     }
 
@@ -159,7 +169,7 @@ impl Settings {
     }
 
     pub fn view(&self) -> Value {
-        json!({ "values": self.values(), "defaults": self.defaults, "limits": self.limits() })
+        json!({ "values": self.values(), "defaults": self.defaults, "limits": self.limits(), "offlineOnly": self.offline_only })
     }
 
     fn limits(&self) -> Value {
@@ -209,11 +219,17 @@ impl Settings {
             chosen.java_args = new.java_args.trim().to_owned();
         }
         let id = new.microsoft_client_id.trim();
-        if !id.is_empty() && !is_client_id(id) {
-            return Err(Problem::bad("A Microsoft client ID looks like 00000000-0000-0000-0000-000000000000. Copy the \"Application (client) ID\" from Azure."));
+        if self.offline_only {
+            if !id.is_empty() {
+                return Err(Problem::forbidden("Microsoft sign-in is disabled in offline-only mode."));
+            }
+        } else {
+            if !id.is_empty() && !is_client_id(id) {
+                return Err(Problem::bad("A Microsoft client ID looks like 00000000-0000-0000-0000-000000000000. Copy the \"Application (client) ID\" from Azure."));
+            }
+            // The one from the command line is not kept, so that a new one there takes effect.
+            chosen.microsoft_client_id = if id == self.defaults.microsoft_client_id { String::new() } else { id.to_owned() };
         }
-        // The one from the command line is not kept, so that a new one there takes effect.
-        chosen.microsoft_client_id = if id == self.defaults.microsoft_client_id { String::new() } else { id.to_owned() };
         store::write(&self.file, &chosen)?;
         self.chosen = chosen;
         Ok(())
@@ -253,7 +269,7 @@ mod tests {
 
     fn settings(folder: &Folder) -> Settings {
         let machine = Machine { cpu: String::new(), cores: 4, memory_bytes: 8 << 30 };
-        Settings::open(&folder.0, &folder.0, &machine, None).unwrap()
+        Settings::open(&folder.0, &folder.0, &machine, None, false).unwrap()
     }
 
     #[test]
@@ -284,7 +300,7 @@ mod tests {
             assert!(settings.change(bad.clone()).is_err(), "{bad}");
         }
         settings.change(json!({"heapMb": 3072, "javaArgs": "-Da=\"b c\" -XX:+UseZGC"})).unwrap();
-        let again = super::Settings::open(&folder.0, &folder.0, &Machine { cpu: String::new(), cores: 4, memory_bytes: 8 << 30 }, None).unwrap();
+        let again = super::Settings::open(&folder.0, &folder.0, &Machine { cpu: String::new(), cores: 4, memory_bytes: 8 << 30 }, None, false).unwrap();
         assert_eq!(again.values().heap_mb, 3072);
         assert_eq!(split_args(&again.values().java_args).unwrap(), ["-Da=b c", "-XX:+UseZGC"]);
     }
@@ -294,7 +310,7 @@ mod tests {
         let folder = crate::testing::Folder::new();
         let machine = Machine { cpu: String::new(), cores: 4, memory_bytes: 8 << 30 };
         let (group, own) = ("11111111-2222-3333-4444-555555555555", "99999999-2222-3333-4444-555555555555");
-        let open = |id| Settings::open(&folder.0, &folder.0, &machine, id);
+        let open = |id| Settings::open(&folder.0, &folder.0, &machine, id, false);
         let mut settings = open(Some(group)).unwrap();
         assert_eq!(settings.values().microsoft_client_id, group);
         settings.change(json!({"heapMb": 2048, "microsoftClientId": group})).unwrap();
@@ -304,5 +320,25 @@ mod tests {
         settings.change(json!({"microsoftClientId": ""})).unwrap();
         assert_eq!(settings.values().microsoft_client_id, group);
         assert!(open(Some("nonsense")).is_err());
+    }
+
+    #[test]
+    fn offline_only_hides_and_forbids_client_id() {
+        let folder = crate::testing::Folder::new();
+        let machine = Machine { cpu: String::new(), cores: 4, memory_bytes: 8 << 30 };
+        let saved = "11111111-2222-3333-4444-555555555555";
+        assert!(Settings::open(&folder.0, &folder.0, &machine, Some(saved), true).is_err());
+
+        let mut normal = Settings::open(&folder.0, &folder.0, &machine, None, false).unwrap();
+        normal.change(json!({"microsoftClientId": saved})).unwrap();
+
+        let mut offline = Settings::open(&folder.0, &folder.0, &machine, None, true).unwrap();
+        assert_eq!(offline.values().microsoft_client_id, "");
+        assert_eq!(offline.view()["offlineOnly"], true);
+        assert_eq!(offline.change(json!({"microsoftClientId": saved})).unwrap_err().status, axum::http::StatusCode::FORBIDDEN);
+        // Updating other settings works and keeps any earlier saved client ID intact for normal mode.
+        offline.change(json!({"heapMb": 3072, "microsoftClientId": ""})).unwrap();
+        let back = Settings::open(&folder.0, &folder.0, &machine, None, false).unwrap();
+        assert_eq!((back.values().heap_mb, back.values().microsoft_client_id.as_str()), (3072, saved));
     }
 }

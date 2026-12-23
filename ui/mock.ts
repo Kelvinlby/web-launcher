@@ -25,6 +25,7 @@ const scenarios = {
   installing: "Installation half done",
   installfailed: "Installation stopped by an error",
   noclientid: "Installed, no Microsoft client ID, no accounts",
+  offlineonly: "Installed, offline-only mode, no accounts",
   empty: "Installed, account chosen, no mods",
   ready: "Ready to play, with mods, updates and problems",
   running: "The game is running and nobody watches",
@@ -105,12 +106,14 @@ Is Modded: Definitely; fabric`,
 function fresh(scenario: Scenario) {
   const installed = !["fresh", "login", "missing", "installing", "installfailed"].includes(scenario);
   const alive = scenario === "running" || scenario === "restart";
-  const hasAccount = installed && scenario !== "noclientid";
+  const offlineOnly = scenario === "offlineonly";
+  const hasAccount = installed && scenario !== "noclientid" && !offlineOnly;
   const status: Omit<Status, "account"> = {
     version: "26.3", loader: "0.20.1",
     install: { state: installed ? "ready" : "missing", updating: false, step: null, doneBytes: 0, totalBytes: 0, error: null },
     update: { waiting: scenario === "running", checked: installed ? Date.now() - 12 * 60_000 : null, error: null },
     game: { state: alive ? "running" : scenario === "crashed" ? "crashed" : "stopped", since: now() - 134 * minute, memoryBytes: alive ? 1.62 * GB : 0, watched: false, crash: scenario === "crashed" ? crash : null },
+    offlineOnly,
     restartNeeded: scenario === "restart",
     machine: { cpu: "Intel Xeon E5-2680 v4", cores: 4, memoryBytes: 7.8 * GB },
   };
@@ -130,9 +133,10 @@ function fresh(scenario: Scenario) {
     scenario, status, auth, security,
     password: "correct horse",
     accounts: hasAccount ? [microsoft, { id: "a2", name: "Otter_AFK", uuid: uuid(), kind: "offline", selected: false, problem: null } as Account].map((a) => ({ ...a })) : ([] as Account[]),
-    offlineAllowed: hasAccount,
-    values: { ...defaults, microsoftClientId: scenario === "noclientid" || scenario === "fresh" ? "" : clientId } as Values,
-    mods: installed && scenario !== "empty" && scenario !== "noclientid" ? manyMods() : ([] as Mod[]),
+    offlineOnly,
+    offlineAllowed: hasAccount || offlineOnly,
+    values: { ...defaults, microsoftClientId: scenario === "noclientid" || scenario === "fresh" || offlineOnly ? "" : clientId } as Values,
+    mods: installed && scenario !== "empty" && scenario !== "noclientid" && !offlineOnly ? manyMods() : ([] as Mod[]),
     log: alive || scenario === "crashed" ? oldLog(scenario === "crashed") : ([] as Line[]),
     signIn: null as null | { since: number },
   };
@@ -297,7 +301,7 @@ const enter = () => {
   world.auth = { setup: false, step: "done", methods: world.security.passkeys.length ? ["totp", "passkey"] : ["totp"] };
   return world.auth;
 };
-const settingsAnswer = () => ({ values: world.values, defaults, limits });
+const settingsAnswer = () => ({ values: world.values, defaults, limits, offlineOnly: world.offlineOnly });
 
 const routes: Record<string, Handler> = {
   "GET /api/auth/state": state,
@@ -377,8 +381,9 @@ const routes: Record<string, Handler> = {
     return { lines: world.log.filter((l) => l.n < before).slice(-Number(q.get("limit") ?? 500)) };
   },
 
-  "GET /api/accounts": () => ({ accounts: world.accounts, offlineAllowed: world.offlineAllowed, microsoftReady: !!world.values.microsoftClientId }),
+  "GET /api/accounts": () => ({ accounts: world.accounts, offlineAllowed: world.offlineAllowed, microsoftReady: !world.offlineOnly && !!world.values.microsoftClientId, offlineOnly: world.offlineOnly }),
   "POST /api/accounts/microsoft/begin": () => {
+    need(!world.offlineOnly, 403, "Microsoft sign-in is disabled in offline-only mode.");
     world.signIn = { since: now() };
     return { code: "HK4T9WPN", url: "https://www.microsoft.com/link", expires: now() + 15 * minute };
   },
@@ -397,10 +402,12 @@ const routes: Record<string, Handler> = {
   "POST /api/accounts/microsoft/cancel": () => void (world.signIn = null),
   "POST /api/accounts/offline": ({ body }) => {
     need(world.offlineAllowed, 403, "Sign in with a Microsoft account that owns the game first.");
-    need(/^[A-Za-z0-9_]{3,16}$/.test(body.name), 400, "A name has 3 to 16 letters, digits or _.");
+    need(/^[!-~]{1,16}$/.test(body.name), 400, "A name has 1 to 16 printable ASCII characters, with no spaces.");
     need(!world.accounts.some((a) => a.name === body.name), 409, `There is already an account called ${body.name}.`);
     need(!/fail/i.test(body.name), 500, "The account could not be saved: the disk is full.");
-    world.accounts.push({ id: uuid(), name: body.name, uuid: uuid(), kind: "offline", selected: false, problem: null });
+    world.accounts.forEach((a) => (a.selected = false));
+    world.accounts.push({ id: uuid(), name: body.name, uuid: uuid(), kind: "offline", selected: true, problem: null });
+    changed();
   },
   "POST /api/accounts/:/select": ({ p }) => {
     world.accounts.forEach((a) => (a.selected = a.id === p[0]));
@@ -474,6 +481,7 @@ const routes: Record<string, Handler> = {
 
   "GET /api/settings": settingsAnswer,
   "PUT /api/settings": ({ body }) => {
+    need(!world.offlineOnly || !body.values.microsoftClientId, 403, "Microsoft sign-in is disabled in offline-only mode.");
     need(!/-Xmx/.test(body.values.javaArgs), 400, "Set the memory with the memory setting, not with -Xmx.");
     world.values = body.values;
     modsChanged();

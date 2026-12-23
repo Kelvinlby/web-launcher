@@ -509,7 +509,7 @@ mod tests {
         fs::set_permissions(minecraft.join("java"), fs::Permissions::from_mode(0o755)).unwrap();
         let installed = serde_json::json!({"loader": "0.20.1", "java": "java", "javaMajor": 25, "classpath": [], "mainClass": "Main", "jvmArgs": [], "assetIndex": "1", "files": []});
         fs::write(minecraft.join("installed.json"), installed.to_string()).unwrap();
-        let config = Config { data: folder.0.clone(), socket: folder.0.join("game.sock"), mod_jar: b"jar", test_account: true, microsoft_client_id: None };
+        let config = Config { data: folder.0.clone(), socket: folder.0.join("game.sock"), mod_jar: b"jar", test_account: true, microsoft_client_id: None, offline_only: false };
         Launcher::open_with(config, at).unwrap()
     }
 

@@ -60,6 +60,8 @@ pub struct Config {
     pub test_account: bool,
     /// The Microsoft client ID to sign in with unless the settings have another: for groups that have their own.
     pub microsoft_client_id: Option<String>,
+    /// Disables Microsoft sign-in and client ID configuration so only offline accounts can be added.
+    pub offline_only: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Serialize)]
@@ -129,6 +131,7 @@ struct Status {
     update: Update,
     game: Game,
     account: Option<Account>,
+    offline_only: bool,
     restart_needed: bool,
     machine: Machine,
 }
@@ -149,6 +152,7 @@ pub struct Launcher {
     machine: Machine,
     settings: Mutex<Settings>,
     accounts: Accounts,
+    offline_only: bool,
     mods: Arc<Mods>,
     log: Mutex<Log>,
     state: Mutex<State>,
@@ -181,8 +185,9 @@ impl Launcher {
         install.found(Installed::load(&minecraft).filter(|i| i.is_whole(&minecraft)));
         Ok(Arc::new(Self {
             net: Net::new(endpoints),
-            settings: Mutex::new(Settings::open(&own, &game, &machine, config.microsoft_client_id.as_deref())?),
-            accounts: Accounts::open(&own, config.test_account)?,
+            settings: Mutex::new(Settings::open(&own, &game, &machine, config.microsoft_client_id.as_deref(), config.offline_only)?),
+            accounts: Accounts::open(&own, config.test_account, config.offline_only)?,
+            offline_only: config.offline_only,
             mods: Arc::new(Mods::open(&data, &own, &game)?),
             log: Mutex::new(Log::new()),
             state: Mutex::new(State { install, update: Update::default(), game: Game::new(), run: None, restart_needed: false, closing: false }),
@@ -260,6 +265,7 @@ impl Launcher {
             update: state.update.clone(),
             game: state.game.clone(),
             account,
+            offline_only: self.offline_only,
             restart_needed: state.restart_needed,
             machine: self.machine.clone(),
         }
@@ -408,6 +414,9 @@ impl Launcher {
     }
 
     async fn begin_sign_in(self: &Arc<Self>) -> Result<Value> {
+        if self.offline_only {
+            return Err(Problem::forbidden("Microsoft sign-in is disabled in offline-only mode."));
+        }
         let client_id = self.settings.lock().unwrap().values().microsoft_client_id;
         if client_id.is_empty() {
             return Err(Problem::conflict("Set the Microsoft client ID in the settings first."));
@@ -461,7 +470,7 @@ mod tests {
             axum::Json(json!({"user_code": "ABCD", "device_code": "device", "verification_uri": "https://microsoft.com/link", "expires_in": 900, "interval": 600}))
         }));
         let folder = Folder::new();
-        let config = Config { data: folder.0.clone(), socket: folder.0.join("s"), mod_jar: b"", test_account: false, microsoft_client_id: None };
+        let config = Config { data: folder.0.clone(), socket: folder.0.join("s"), mod_jar: b"", test_account: false, microsoft_client_id: None, offline_only: false };
         let launcher = Launcher::open_with(config, endpoints(&serve(router).await)).unwrap();
         launcher.settings.lock().unwrap().change(json!({"microsoftClientId": "00000000-0000-0000-0000-000000000000"})).unwrap();
         let before = Arc::strong_count(&launcher);
@@ -473,5 +482,16 @@ mod tests {
         assert_eq!(launcher.poll_sign_in().unwrap()["state"], "waiting");
         launcher.cancel_sign_in();
         assert!(launcher.poll_sign_in().is_err());
+    }
+
+    #[tokio::test]
+    async fn offline_only_forbids_microsoft_sign_in() {
+        let folder = Folder::new();
+        let config = Config { data: folder.0.clone(), socket: folder.0.join("s"), mod_jar: b"", test_account: false, microsoft_client_id: None, offline_only: true };
+        let launcher = Launcher::open_with(config, endpoints("http://127.0.0.1:1")).unwrap();
+        assert!(launcher.status().offline_only);
+        assert_eq!(launcher.begin_sign_in().await.unwrap_err().status, axum::http::StatusCode::FORBIDDEN);
+        launcher.accounts.add_offline("Alex").unwrap();
+        assert_eq!(launcher.status().account.unwrap().name, "Alex");
     }
 }

@@ -48,6 +48,7 @@ finish. Attempts are rate-limited at both steps, per process, with a growing del
                "crash": null | {"title": "…", "advice": "…", "mod": null|"id", "report": "text of the crash report or the last log lines"}},
       "update": {"waiting": bool, "checked": ms|null, "error": null|"…"},
       "account": null | Account,          // the selected one
+      "offlineOnly": bool,                // started with --offline-only
       "restartNeeded": bool,              // mods or settings changed since the running game started
       "machine": {"cpu": "…", "cores": n, "memoryBytes": n}
     }
@@ -64,10 +65,12 @@ finish. Attempts are rate-limited at both steps, per process, with a growing del
 
 Account: `{"id", "name", "uuid", "kind": "microsoft"|"offline"|"test", "selected": bool, "problem": null|"Sign in again"}`
 
-- `GET /api/accounts` -> `{"accounts": [...], "offlineAllowed": bool, "microsoftReady": bool}`. `offlineAllowed`: a Microsoft account that owns the game has signed in here.
-  `microsoftReady`: a client ID is set, in the settings or preset with `--microsoft-client-id` (then it is the default in `/api/settings`).
-- `POST /api/accounts/microsoft/begin` -> `{"code","url","expires"}` (device code flow); `GET /api/accounts/microsoft/poll` -> `{"state": "waiting"|"done"|"failed", "error"}`; `POST /api/accounts/microsoft/cancel`
-- `POST /api/accounts/offline` `{"name"}` (403 unless offlineAllowed; 3 to 16 of `A-Za-z0-9_`); `POST /api/accounts/{id}/select`; `DELETE /api/accounts/{id}`
+- `GET /api/accounts` -> `{"accounts": [...], "offlineAllowed": bool, "microsoftReady": bool, "offlineOnly": bool}`.
+  `offlineAllowed`: a Microsoft account that owns the game has signed in here, or `--offline-only` is set.
+  `microsoftReady`: a client ID is set (and `--offline-only` is not set), in the settings or preset with `--microsoft-client-id` (then it is the default in `/api/settings`).
+  `offlineOnly`: started with `--offline-only` / `WEB_LAUNCHER_OFFLINE_ONLY=1`; disables Microsoft sign-in and client ID configuration so only offline accounts can be added.
+- `POST /api/accounts/microsoft/begin` -> `{"code","url","expires"}` (device code flow; 403 in offline-only mode); `GET /api/accounts/microsoft/poll` -> `{"state": "waiting"|"done"|"failed", "error"}`; `POST /api/accounts/microsoft/cancel`
+- `POST /api/accounts/offline` `{"name"}` (403 unless offlineAllowed; 1 to 16 printable ASCII characters without spaces, `0x21..=0x7E`); `POST /api/accounts/{id}/select`; `DELETE /api/accounts/{id}`
 
 The `test` account exists only when the daemon runs with `--test-account`, for development: it plays singleplayer only (`--disableMultiplayer`).
 
@@ -85,8 +88,8 @@ Mod: `{"file", "id", "name", "version", "description", "authors": [], "enabled",
 
 ## Settings
 
-- `GET /api/settings` -> `{"values": {"heapMb","viewDistance","simulationDistance","fpsLimit","width","height","javaArgs","microsoftClientId"}, "defaults": {same}, "limits": {"heapMb":[1024,n], ...}}`
-- `PUT /api/settings` `{values}` -> the same as GET. View distance, simulation distance and frame limit go to `options.txt` only while the game is stopped, and only when changed here, so that what the player changes in the game stays.
+- `GET /api/settings` -> `{"values": {"heapMb","viewDistance","simulationDistance","fpsLimit","width","height","javaArgs","microsoftClientId"}, "defaults": {same}, "limits": {"heapMb":[1024,n], ...}, "offlineOnly": bool}`
+- `PUT /api/settings` `{values}` -> the same as GET (403 if setting `microsoftClientId` in offline-only mode). View distance, simulation distance and frame limit go to `options.txt` only while the game is stopped, and only when changed here, so that what the player changes in the game stays.
 
 ## Picture
 

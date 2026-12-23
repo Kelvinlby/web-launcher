@@ -39,6 +39,7 @@ export type Status = {
   /** Mojang's changes to this version. `waiting`: they come with the next start. */
   update: { waiting: boolean; checked: number | null; error: string | null };
   account: Account | null;
+  offlineOnly: boolean;
   restartNeeded: boolean;
   machine: { cpu: string; cores: number; memoryBytes: number };
 };
@@ -53,7 +54,7 @@ export type Account = {
   selected: boolean;
   problem: string | null;
 };
-export type Accounts = { accounts: Account[]; offlineAllowed: boolean; microsoftReady: boolean };
+export type Accounts = { accounts: Account[]; offlineAllowed: boolean; microsoftReady: boolean; offlineOnly: boolean };
 
 export type Mod = {
   file: string;
@@ -111,4 +112,4 @@ export type Values = {
   microsoftClientId: string;
 };
 export type NumberKey = "heapMb" | "viewDistance" | "simulationDistance" | "fpsLimit" | "width" | "height";
-export type Settings = { values: Values; defaults: Values; limits: Partial<Record<NumberKey, [number, number]>> };
+export type Settings = { values: Values; defaults: Values; limits: Partial<Record<NumberKey, [number, number]>>; offlineOnly: boolean };

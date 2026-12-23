@@ -83,7 +83,9 @@ function Hero({ s, at }: { s: Status; at: Stage }) {
       buttons = <Button kind="primary" class="big" icon="download" pending={install.pending} onClick={() => void install.run()}>Continue installing</Button>;
       break;
     case "account":
-      text = "The game is installed. Add a Microsoft account that owns Minecraft, or choose one you added before.";
+      text = s.offlineOnly
+        ? "The game is installed. Add an offline account to play."
+        : "The game is installed. Add a Microsoft account that owns Minecraft, or choose one you added before.";
       buttons = <Link class="btn primary big" href="/accounts"><Icon name="accounts" /> Choose an account</Link>;
       break;
     case "signInAgain":

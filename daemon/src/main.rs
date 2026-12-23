@@ -18,10 +18,12 @@ use wl_auth::Auth;
 use wl_launcher::Launcher;
 
 const USAGE: &str = "\
-weblauncher serve [--port 8770] [--data DIR] [--microsoft-client-id ID] [--test-account]
-    The launcher, at http://localhost:PORT. DIR defaults to ~/.local/share/web-launcher. The client ID is what Microsoft
+weblauncher serve [--port 8770] [--data DIR] [--host HOST] [--microsoft-client-id ID | --offline-only] [--test-account]
+    The launcher, at http://localhost:PORT. DIR defaults to ~/.local/share/web-launcher. --host HOST (or WEB_LAUNCHER_HOST)
+    also accepts requests for that hostname behind a reverse proxy such as Tailscale Serve. The client ID is what Microsoft
     sign-in uses unless the settings have another; WEB_LAUNCHER_MICROSOFT_CLIENT_ID does the same. None is built in.
-    The test account plays singleplayer only, for development.
+    --offline-only (or WEB_LAUNCHER_OFFLINE_ONLY=1) skips the client ID and disables Microsoft sign-in, so only offline
+    accounts can be added. The test account plays singleplayer only, for development.
 weblauncher reset-login [--data DIR]
     Removes the password and second factor, so that the owner can be set up again. Worlds, mods and accounts stay.
 weblauncher watch [--port 8770] [--socket run/relay.sock] [--delay MS]
@@ -99,11 +101,36 @@ async fn asked_to_stop() {
     tokio::select! { _ = term.recv() => {}, _ = int.recv() => {} }
 }
 
+fn env_flag(name: &str) -> Result<bool> {
+    let Ok(value) = std::env::var(name) else { return Ok(false) };
+    match value.trim().to_ascii_lowercase().as_str() {
+        "" | "0" | "false" | "no" => Ok(false),
+        "1" | "true" | "yes" => Ok(true),
+        _ => Err(format!("{name} must be 1/true/yes or 0/false/no, not {value}").into()),
+    }
+}
+
+fn check_host(host: String) -> Result<Option<String>> {
+    let host = host.trim();
+    if host.is_empty() {
+        return Ok(None);
+    }
+    if !host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.') {
+        return Err(format!("--host must be a bare hostname like mc.example.ts.net, not {host}").into());
+    }
+    Ok(Some(host.to_ascii_lowercase()))
+}
+
 fn serve(mut arguments: Arguments) -> Result<()> {
     let port: u16 = arguments.number("--port", 8770)?;
     let data = data_folder(&mut arguments)?;
+    let host = arguments.option("--host")?.or_else(|| std::env::var("WEB_LAUNCHER_HOST").ok()).map(check_host).transpose()?.flatten();
     let test_account = arguments.flag("--test-account");
+    let offline_only = arguments.flag("--offline-only") || env_flag("WEB_LAUNCHER_OFFLINE_ONLY")?;
     let microsoft_client_id = arguments.option("--microsoft-client-id")?.or_else(|| std::env::var("WEB_LAUNCHER_MICROSOFT_CLIENT_ID").ok());
+    if offline_only && microsoft_client_id.as_deref().is_some_and(|id| !id.trim().is_empty()) {
+        return Err("--offline-only cannot be used together with --microsoft-client-id".into());
+    }
     arguments.done()?;
     let listener = bind(port)?;
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(data.join("config"))?;
@@ -112,10 +139,17 @@ fn serve(mut arguments: Arguments) -> Result<()> {
     session.clone().accept(session::listen(&socket).map_err(|e| format!("{}: {e}", socket.display()))?);
     runtime()?.block_on(async {
         let auth = Auth::open(&data.join("config"))?;
-        let launcher = Launcher::open(wl_launcher::Config { data, socket, mod_jar: include_bytes!("../../mod/build/weblauncher.jar"), test_account, microsoft_client_id })?;
+        let launcher = Launcher::open(wl_launcher::Config { data, socket, mod_jar: include_bytes!("../../mod/build/weblauncher.jar"), test_account, microsoft_client_id, offline_only })?;
+        let base_url = match &host {
+            Some(host) => format!("https://{host}"),
+            None => format!("http://localhost:{port}"),
+        };
         println!("http://localhost:{port}");
+        if host.is_some() {
+            println!("{base_url}");
+        }
         tokio::spawn(launcher.clone().keep_updated());
-        let app = server::app(session.clone(), &auth, launcher.router());
+        let app = server::app(session.clone(), &auth, launcher.router(), host);
         let (told, login) = (launcher.clone(), auth.clone());
         tokio::spawn(async move {
             let mut shown = None;
@@ -123,7 +157,7 @@ fn serve(mut arguments: Arguments) -> Result<()> {
                 let code = login.setup_code(); // a new one after reset-login
                 if code != shown {
                     if let Some(code) = &code {
-                        println!("Set up your login at http://localhost:{port}/#setup={code}");
+                        println!("Set up your login at {base_url}/#setup={code}");
                     }
                     shown = code;
                 }

@@ -177,7 +177,7 @@ mod tests {
         let url = serve(axum::Router::new().route("/{*path}", axum::routing::get(answer)).with_state(mojang.clone())).await;
         mojang.0.lock().unwrap().2 = url.clone();
         mojang.offer("1", "0.20.1");
-        let config = Config { data: folder.0.clone(), socket: folder.0.join("s"), mod_jar: b"jar", test_account: true, microsoft_client_id: None };
+        let config = Config { data: folder.0.clone(), socket: folder.0.join("s"), mod_jar: b"jar", test_account: true, microsoft_client_id: None, offline_only: false };
         let launcher = Launcher::open_with(config, endpoints(&url)).unwrap();
         launcher.begin_install().await.unwrap();
         until(&launcher, "the installation", |s| s.install.state == crate::InstallState::Ready).await;

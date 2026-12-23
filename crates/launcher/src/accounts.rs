@@ -69,6 +69,7 @@ pub struct Accounts {
     cipher: XChaCha20Poly1305,
     state: Mutex<State>,
     test: bool,
+    offline_only: bool,
 }
 
 /// The UUID that servers without account checks give to a name.
@@ -98,10 +99,10 @@ impl State {
 }
 
 impl Accounts {
-    pub fn open(config: &Path, test: bool) -> io::Result<Self> {
+    pub fn open(config: &Path, test: bool, offline_only: bool) -> io::Result<Self> {
         let file = config.join("accounts.json");
         let cipher = XChaCha20Poly1305::new(&key(&config.join("accounts.key"))?.into());
-        Ok(Self { state: Mutex::new(store::read(&file)?), file, cipher, test })
+        Ok(Self { state: Mutex::new(store::read(&file)?), file, cipher, test, offline_only })
     }
 
     fn encrypt(&self, id: &str, tokens: &Tokens) -> String {
@@ -131,13 +132,13 @@ impl Accounts {
 
     pub fn list(&self) -> Vec<Account> {
         let state = self.state.lock().unwrap();
-        let mut saved = state.accounts.clone();
+        let mut saved: Vec<Saved> = state.accounts.iter().filter(|a| !self.offline_only || a.kind != Kind::Microsoft).cloned().collect();
         if self.test {
             saved.push(Saved { id: TEST.into(), name: "TestPlayer".into(), uuid: offline_uuid("TestPlayer"), kind: Kind::Test, problem: None, tokens: None });
         }
         // Whatever is there plays when nothing was chosen, or the chosen one is gone.
         let selected = saved.iter().find(|a| Some(&a.id) == state.selected.as_ref()).or(saved.first()).map(|a| a.id.clone());
-        let locked = !state.has_microsoft();
+        let locked = !self.offline_only && !state.has_microsoft();
         let view = |a: Saved| {
             let problem = if a.kind == Kind::Offline && locked { Some("Sign in with Microsoft first".into()) } else { a.problem };
             Account { selected: Some(&a.id) == selected.as_ref(), id: a.id, name: a.name, uuid: a.uuid, kind: a.kind, problem }
@@ -150,16 +151,18 @@ impl Accounts {
     }
 
     pub fn view(&self, client_id: &str) -> Value {
-        json!({ "accounts": self.list(), "offlineAllowed": self.state.lock().unwrap().has_microsoft(), "microsoftReady": !client_id.is_empty() })
+        let offline_allowed = self.offline_only || self.state.lock().unwrap().has_microsoft();
+        let microsoft_ready = !self.offline_only && !client_id.is_empty();
+        json!({ "accounts": self.list(), "offlineAllowed": offline_allowed, "microsoftReady": microsoft_ready, "offlineOnly": self.offline_only })
     }
 
     pub fn add_offline(&self, name: &str) -> Result<()> {
         self.change(|state| {
-            if !state.has_microsoft() {
+            if !self.offline_only && !state.has_microsoft() {
                 return Err(Problem::forbidden("Offline accounts unlock once a Microsoft account that owns Minecraft is signed in here."));
             }
-            if !(3..=16).contains(&name.len()) || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
-                return Err(Problem::bad("A name has 3 to 16 characters: letters without accents, digits and _."));
+            if !(1..=16).contains(&name.len()) || !name.bytes().all(|b| b.is_ascii_graphic()) {
+                return Err(Problem::bad("A name has 1 to 16 printable ASCII characters, with no spaces."));
             }
             // Case matters to the UUID, but two names that differ only in case would be a mistake.
             if state.accounts.iter().any(|a| a.kind == Kind::Offline && a.name.eq_ignore_ascii_case(name)) {
@@ -196,6 +199,9 @@ impl Accounts {
 
     /// Adds someone who has just signed in, or renews them.
     pub fn signed_in(&self, player: Player) -> Result<()> {
+        if self.offline_only {
+            return Err(Problem::forbidden("Microsoft sign-in is disabled in offline-only mode."));
+        }
         let id = format!("microsoft-{}", player.uuid);
         let saved = Saved { tokens: Some(self.encrypt(&id, &player.tokens)), id: id.clone(), name: player.name, uuid: player.uuid, kind: Kind::Microsoft, problem: None };
         self.change(|state| {
@@ -232,7 +238,8 @@ impl Accounts {
         let mut login = Login { name: account.name, uuid: account.uuid, kind: account.kind, tokens: None };
         match account.kind {
             Kind::Test => return Ok(login),
-            Kind::Offline => return if self.state.lock().unwrap().has_microsoft() { Ok(login) } else { Err(Problem::conflict("Offline accounts work only while a Microsoft account that owns Minecraft is signed in here.")) },
+            Kind::Offline => return if self.offline_only || self.state.lock().unwrap().has_microsoft() { Ok(login) } else { Err(Problem::conflict("Offline accounts work only while a Microsoft account that owns Minecraft is signed in here.")) },
+            Kind::Microsoft if self.offline_only => return Err(Problem::forbidden("Microsoft accounts are disabled in offline-only mode.")),
             Kind::Microsoft => {}
         }
         let sealed = self.state.lock().unwrap().accounts.iter().find(|a| a.id == account.id).and_then(|a| a.tokens.clone());
@@ -368,7 +375,7 @@ mod tests {
     #[tokio::test]
     async fn signs_in_and_renews() {
         let ((fake, net), folder) = (fake().await, Folder::new());
-        let accounts = Accounts::open(&folder.0, true).unwrap();
+        let accounts = Accounts::open(&folder.0, true, false).unwrap();
         assert_eq!(accounts.selected().unwrap().kind, Kind::Test);
         assert_eq!(accounts.add_offline("Steve").unwrap_err().status, StatusCode::FORBIDDEN);
 
@@ -405,13 +412,13 @@ mod tests {
         assert_eq!(accounts.selected().unwrap().problem.as_deref(), Some(AGAIN));
 
         // Offline accounts live only beside a Microsoft account.
-        for bad in ["ab", "seventeen_letters", "sp ace", "Jos\u{e9}"] {
+        for bad in ["", "seventeen_letters", "sp ace", "Jos\u{e9}", "a\nb"] {
             assert_eq!(accounts.add_offline(bad).unwrap_err().status, StatusCode::BAD_REQUEST);
         }
         accounts.add_offline("Steve").unwrap();
         assert!(accounts.add_offline("steve").is_err());
         assert_eq!(login().await.unwrap().name, "Steve");
-        let again = Accounts::open(&folder.0, false).unwrap();
+        let again = Accounts::open(&folder.0, false, false).unwrap();
         assert_eq!(again.list().len(), 2);
         again.remove(&owner.id).unwrap();
         assert!(again.login(&net, "id", |_| {}).await.is_err());
@@ -447,11 +454,39 @@ mod tests {
     #[test]
     fn tokens_belong_to_one_account() {
         let folder = Folder::new();
-        let accounts = Accounts::open(&folder.0, false).unwrap();
+        let accounts = Accounts::open(&folder.0, false, false).unwrap();
         let tokens = Tokens { refresh: "r".into(), access: "a".into(), obtained: 1, expires: 2, xuid: "x".into() };
         let sealed = accounts.encrypt("one", &tokens);
         assert!(accounts.decrypt("one", &sealed) == Some(tokens));
         assert!(accounts.decrypt("two", &sealed).is_none());
         assert!(accounts.decrypt("one", "AAAA").is_none());
+    }
+
+    #[tokio::test]
+    async fn offline_only_allows_offline_accounts_without_microsoft() {
+        let ((_, net), folder) = (fake().await, Folder::new());
+        let accounts = Accounts::open(&folder.0, false, true).unwrap();
+        let view = accounts.view("11111111-2222-3333-4444-555555555555");
+        assert_eq!((view["offlineOnly"].as_bool(), view["offlineAllowed"].as_bool(), view["microsoftReady"].as_bool()), (Some(true), Some(true), Some(false)));
+
+        accounts.add_offline(".Steve").unwrap();
+        let selected = accounts.selected().unwrap();
+        assert_eq!((selected.name.as_str(), selected.kind, selected.problem), (".Steve", Kind::Offline, None));
+        let login = accounts.login(&net, "", |_| {}).await.unwrap();
+        assert_eq!((login.name.as_str(), login.kind, login.tokens.is_none()), (".Steve", Kind::Offline, true));
+
+        let player = sign_in(&net).await.unwrap();
+        assert_eq!(accounts.signed_in(player.clone()).unwrap_err().status, StatusCode::FORBIDDEN);
+
+        // Existing Microsoft accounts on disk stay hidden in offline-only mode, and come back when normal mode resumes.
+        let normal = Accounts::open(&folder.0, false, false).unwrap();
+        normal.signed_in(player).unwrap();
+        assert_eq!(normal.list().len(), 2);
+        let offline = Accounts::open(&folder.0, false, true).unwrap();
+        assert_eq!(offline.list().len(), 1);
+        assert_eq!(offline.selected().unwrap().name, ".Steve");
+        assert!(offline.login(&net, "", |_| {}).await.is_ok());
+        let back = Accounts::open(&folder.0, false, false).unwrap();
+        assert_eq!(back.list().len(), 2);
     }
 }

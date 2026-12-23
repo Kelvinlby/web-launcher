@@ -61,11 +61,13 @@ export function Settings() {
             hint="Extra options for Java. A wrong one can keep the game from starting. Memory is set above, not here.">
             {(ids) => <textarea {...ids} class="mono" rows={2} value={values.javaArgs} spellcheck={false} autocomplete="off" autocapitalize="none" placeholder="None" onInput={(e) => set({ javaArgs: e.currentTarget.value })} />}
           </Row>
-          <Row name="Microsoft client ID" label={(id) => <label for={id}>Microsoft client ID</label>}
-            reset={data.defaults.microsoftClientId && values.microsoftClientId !== data.defaults.microsoftClientId ? { text: "the one set up for this server", to: { microsoftClientId: data.defaults.microsoftClientId } } : null}
-            hint="Says which launcher is signing in to Microsoft. Your group may have one.">
-            {(ids) => <input {...ids} class="mono" value={values.microsoftClientId} spellcheck={false} autocomplete="off" placeholder="None" onInput={(e) => set({ microsoftClientId: e.currentTarget.value.trim() })} />}
-          </Row>
+          {!data.offlineOnly && (
+            <Row name="Microsoft client ID" label={(id) => <label for={id}>Microsoft client ID</label>}
+              reset={data.defaults.microsoftClientId && values.microsoftClientId !== data.defaults.microsoftClientId ? { text: "the one set up for this server", to: { microsoftClientId: data.defaults.microsoftClientId } } : null}
+              hint="Says which launcher is signing in to Microsoft. Your group may have one.">
+              {(ids) => <input {...ids} class="mono" value={values.microsoftClientId} spellcheck={false} autocomplete="off" placeholder="None" onInput={(e) => set({ microsoftClientId: e.currentTarget.value.trim() })} />}
+            </Row>
+          )}
           <Repair />
         </Section>
         <ErrorText>{save.error}</ErrorText>

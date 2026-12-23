@@ -13,7 +13,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let (Some(data), Some(jar)) = (args.next(), args.next()) else { return Err("usage: serve DATA_FOLDER WEBLAUNCHER_JAR [PORT]".into()) };
     let port: u16 = args.next().map_or(Ok(8790), |p| p.parse())?;
     let socket = PathBuf::from(&data).join("game.sock");
-    let launcher = Launcher::open(Config { data: data.into(), socket: socket.clone(), mod_jar: std::fs::read(jar)?.leak(), test_account: true, microsoft_client_id: None })?;
+    let launcher = Launcher::open(Config { data: data.into(), socket: socket.clone(), mod_jar: std::fs::read(jar)?.leak(), test_account: true, microsoft_client_id: None, offline_only: false })?;
 
     let _ = std::fs::remove_file(&socket);
     let games = UnixListener::bind(&socket)?;

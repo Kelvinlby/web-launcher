@@ -13,13 +13,13 @@ export function Accounts() {
       {!data ? <Loading error={accounts.error.value} retry={() => void accounts.load()} rows={2} /> : (
         <>
           {data.accounts.length === 0 ? (
-            <Empty icon="accounts" title="No accounts yet">{data.microsoftReady ? "Sign in with the Microsoft account that owns Minecraft." : "Enter a client ID below, then sign in."}</Empty>
+            <Empty icon="accounts" title="No accounts yet">{data.offlineOnly ? "Add an offline account below." : data.microsoftReady ? "Sign in with the Microsoft account that owns Minecraft." : "Enter a client ID below, then sign in."}</Empty>
           ) : (
             <ul class="list" aria-label="Accounts">{data.accounts.map((a) => <AccountRow key={a.id} account={a} />)}</ul>
           )}
           {alive && data.accounts.length > 1 && <p class="note">The game is running. Another account is used from the next start.</p>}
-          {data.microsoftReady ? <Microsoft /> : <ClientId />}
-          <Offline allowed={data.offlineAllowed} />
+          {!data.offlineOnly && (data.microsoftReady ? <Microsoft /> : <ClientId />)}
+          <Offline allowed={data.offlineAllowed} offlineOnly={data.offlineOnly} />
         </>
       )}
     </Page>
@@ -174,7 +174,7 @@ function ClientId() {
   );
 }
 
-function Offline({ allowed }: { allowed: boolean }) {
+function Offline({ allowed, offlineOnly }: { allowed: boolean; offlineOnly: boolean }) {
   const [name, setName] = useState("");
   const add = useAction(async () => {
     await post("/api/accounts/offline", { name });
@@ -182,18 +182,21 @@ function Offline({ allowed }: { allowed: boolean }) {
     toast(`${name} added.`);
     setName("");
   });
-  const wrong = name && !/^[A-Za-z0-9_]*$/.test(name) ? "Only letters without accents, digits and _ are allowed." : null;
+  const wrong = name && !/^[!-~]*$/.test(name) ? "Use printable ASCII characters without spaces." : null;
+  const note = offlineOnly
+    ? "A player name of your choice, for singleplayer and for servers that do not check accounts. This server runs in offline-only mode, so only offline accounts can be added."
+    : "A player name of your choice, for singleplayer and for servers that do not check accounts.";
   return (
-    <Section title="Add an offline account" note="A player name of your choice, for singleplayer and for servers that do not check accounts.">
+    <Section title="Add an offline account" note={note}>
       {!allowed ? (
         <Alert kind="info" title="Needs a Microsoft account">Available while a Microsoft account that owns Minecraft is signed in here.</Alert>
       ) : (
         <form class="stack" onSubmit={(e) => (e.preventDefault(), void add.run())}>
           <div class="inline-form">
-            <Field label="Player name" hint="3 to 16 letters, digits or _" error={wrong}>
-              {(ids) => <input {...ids} value={name} required minLength={3} maxLength={16} pattern="[A-Za-z0-9_]{3,16}" title="3 to 16 letters, digits or _" autocomplete="off" spellcheck={false} onInput={(e) => setName(e.currentTarget.value)} />}
+            <Field label="Player name" hint="1 to 16 printable ASCII characters, no spaces" error={wrong}>
+              {(ids) => <input {...ids} name="name" value={name} required minLength={1} maxLength={16} pattern="[!-~]{1,16}" title="1 to 16 printable ASCII characters, no spaces" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck={false} enterKeyHint="done" onInput={(e) => setName(e.currentTarget.value)} />}
             </Field>
-            <Button type="submit" pending={add.pending} icon="plus">Add</Button>
+            <Button type="submit" kind={offlineOnly ? "primary" : undefined} pending={add.pending} icon="plus">Add</Button>
           </div>
           <ErrorText>{add.error}</ErrorText>
         </form>

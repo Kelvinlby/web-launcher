@@ -85,7 +85,7 @@ test("Home asks for the first thing that is missing", () => {
 
 test("settings know what changed and what cannot be", () => {
   const values = { heapMb: 2048, viewDistance: 10, simulationDistance: 8, fpsLimit: 60, width: 1920, height: 1080, javaArgs: "", microsoftClientId: "" };
-  const settings: Settings = { values, defaults: values, limits: { heapMb: [1024, 6144] } };
+  const settings: Settings = { values, defaults: values, limits: { heapMb: [1024, 6144] }, offlineOnly: false };
   assert.deepEqual(changed(settings, { heapMb: 2048, viewDistance: 12 }), ["viewDistance"]);
   assert.deepEqual(invalid(settings, { heapMb: 4096, viewDistance: 12 }), {});
   assert.match(invalid(settings, { heapMb: 9000 }).heapMb!, /1024 to 6144/);

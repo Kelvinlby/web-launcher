@@ -11,7 +11,7 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
-use futures_util::{Stream, StreamExt, stream};
+use futures_util::{StreamExt, stream};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::convert::Infallible;
@@ -94,7 +94,7 @@ async fn log(State(app): App, Params(query): Params<LogQuery>) -> Json<Value> {
 }
 
 /// Sends the status when it changes, and new log lines. A slow page gets fewer but complete updates.
-async fn events(State(app): App) -> Sse<impl Stream<Item = std::result::Result<Event, Infallible>>> {
+async fn events(State(app): App) -> impl IntoResponse {
     let changed = app.changes();
     let last = app.log.lock().unwrap().last_n();
     let batches = stream::unfold((app, changed, None::<Status>, last), |(app, mut changed, mut shown, mut last)| async move {
@@ -120,11 +120,11 @@ async fn events(State(app): App) -> Sse<impl Stream<Item = std::result::Result<E
                 changed.mark_changed(); // there may be more
             }
             if !events.is_empty() {
-                return Some((stream::iter(events.into_iter().map(Ok)), (app, changed, shown, last)));
+                return Some((stream::iter(events.into_iter().map(Ok::<_, Infallible>)), (app, changed, shown, last)));
             }
         }
     });
-    Sse::new(batches.flatten()).keep_alive(KeepAlive::default())
+    ([(header::HeaderName::from_static("x-accel-buffering"), "no")], Sse::new(batches.flatten()).keep_alive(KeepAlive::default()))
 }
 
 #[derive(Deserialize)]
